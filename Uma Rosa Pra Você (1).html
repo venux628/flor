@@ -1,0 +1,371 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Uma Rosa Pra Você</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600&family=JetBrains+Mono:wght@500;800&display=swap">
+<style>
+/* layout: uma tela só. Um canvas desenha fundo, raízes e rosas; a frase é o único texto. Tema único: preto. */
+:root{color-scheme:dark;--preto:#040405;--leite:#fff2f6;--petala:#ff3f8e;--frase:"Dancing Script","Segoe Script","Snell Roundhand",cursive}
+html,body{height:100%}
+body{background:var(--preto);color:var(--leite);overflow:hidden}
+#tela{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+h1{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 11vh);margin:0;pointer-events:none;
+  padding-block:18px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  font-family:var(--frase);font-weight:600;font-size:clamp(1.55rem,min(7.2vw,5vh),2.7rem);line-height:1.4;text-align:center;
+  background:radial-gradient(closest-side,rgb(4 4 5/.92),rgb(4 4 5/.7) 55%,transparent)}
+h1 span{display:table;margin-inline:auto;text-shadow:0 0 3px var(--preto),0 0 10px var(--preto),0 0 16px color-mix(in srgb,var(--petala) 80%,transparent);animation:escrever 2.1s cubic-bezier(.45,.05,.55,.95) 4.6s both}
+h1 span+span{animation-delay:6.5s}
+@keyframes escrever{from{clip-path:inset(-50% 105% -50% -8%)}to{clip-path:inset(-50% -8% -50% -8%)}}
+@media (prefers-reduced-motion:reduce){h1 span{animation:none}}
+</style>
+
+<canvas id="tela" role="img" aria-label="Uma rosa feita de caracteres coloridos desabrochando, com raízes que crescem e abrem outras rosas"></canvas>
+<h1 id="frase"><span>uma flor para outra flor,</span><span>eu gosto muito de ti fujona</span></h1>
+
+<script>
+const TAU=Math.PI*2;
+const clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v;
+const suave=t=>t*t*(3-2*t);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const rgb=(c,m=1)=>`rgb(${Math.min(255,c[0]*m)|0},${Math.min(255,c[1]*m)|0},${Math.min(255,c[2]*m)|0})`;
+const semente=n=>()=>{n=(n*16807)%2147483647;return n/2147483647};
+const FONTE=t=>`800 ${t}px "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace`;
+const novaTela=(w,h,d=1)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w*d));c.height=Math.max(1,Math.ceil(h*d));const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);return[c,g]};
+
+/* cores: sombra, fundo da pétala, meio, ponta, beirada, variações */
+const PALETAS={
+  principal:{sombra:[52,4,70],funda:[112,6,92],meio:[236,20,102],ponta:[255,92,136],borda:[255,205,180],alt:[[168,52,236],[255,132,66]]},
+  vermelha:{sombra:[42,0,24],funda:[96,0,24],meio:[205,8,44],ponta:[248,48,62],borda:[255,168,146],alt:[[255,36,96],[236,74,28]]},
+  lilas:{sombra:[22,8,66],funda:[56,24,128],meio:[128,72,232],ponta:[184,132,255],borda:[238,220,255],alt:[[86,112,255],[222,88,228]]},
+  pessego:{sombra:[78,14,36],funda:[158,46,24],meio:[240,114,38],ponta:[255,180,66],borda:[255,242,184],alt:[[255,82,88],[255,210,58]]},
+  branca:{sombra:[82,36,96],funda:[160,72,128],meio:[244,152,192],ponta:[255,206,224],borda:[255,248,252],alt:[[200,164,255],[255,178,152]]},
+  azul:{sombra:[6,18,66],funda:[12,52,112],meio:[24,134,214],ponta:[78,208,232],borda:[212,255,246],alt:[[96,92,244],[36,214,170]]}
+};
+
+/* ---------- a rosa, pétala por pétala ---------- */
+// quantidade, comprimento, abertura lateral, inclinação (botão, aberta), ponta (botão, aberta), espiral
+const CAMADAS=[[3,.64,2.35,-.32,-.20,-.12,.12,.17],[3,.74,1.92,-.26,-.07,-.18,.28,.15],[4,.83,1.46,-.19,.13,-.22,.55,.12],
+  [5,.91,1.17,-.11,.40,-.28,.85,.09],[5,.99,1.03,-.03,.72,-.32,1.08,.06],[6,1.07,.88,.05,1.08,-.34,1.18,.05]];
+const M=36;
+function petalas(sorte){
+  const ps=[];let k=0;
+  const nova=o=>ps.push(Object.assign(o,{tr:new Float32Array(M+2),th:new Float32Array(M+2),tm:new Float32Array(M+2),f:sorte()*TAU,lu:9,s8:0,s5:0}));
+  CAMADAS.forEach((c,l)=>{for(let i=0;i<c[0];i++,k++){
+    nova({l,az:l<3?k*2.39996:l*.83+i/c[0]*TAU+(sorte()-.5)*.24,L:c[1]*(.95+sorte()*.1),A:c[2],p0:c[3],p1:c[4]+(sorte()-.5)*.16,c0:c[5],c1:c[6]+(sorte()-.5)*.3,g:c[7],sr:1+(sorte()-.5)*.05+i*.007,alt:sorte(),sep:false});
+  }});
+  for(let i=0;i<5;i++)nova({l:6,az:i/5*TAU+.4,L:.98,A:.3,p0:.12,p1:2.3,c0:-.3,c1:.5,g:0,sr:1.1,alt:1,sep:true});
+  return ps;
+}
+function perfil(p,o){
+  const a=p.sep?suave(clamp(o/.6)):suave(clamp((o-(5-p.l)*.085)/.575));
+  const incl=lerp(p.p0,p.p1,a),ponta=lerp(p.c0,p.c1,a);
+  p.meia=p.A*(p.sep?1:1.22-.22*a);
+  let r=0,h=p.sep?0:Math.max(0,3.5-p.l)*.062;
+  p.th[0]=h;
+  for(let i=0;i<=M;i++)p.tm[i]=p.meia*Math.pow(Math.sin(Math.min(1,i/M/.7)*Math.PI/2),.7);
+  p.tm[M+1]=p.tm[M];p.lu=9;
+  for(let i=1;i<=M;i++){const v=(i-.5)/M,s=clamp((v-.6)/.4),q=1-v,ang=incl+(1.42-incl)*q*q*q+ponta*s*s;
+    r+=Math.sin(ang)*p.L/M;h+=Math.cos(ang)*p.L/M;p.tr[i]=r;p.th[i]=h}
+  p.tr[M+1]=r;p.th[M+1]=h;
+}
+const vmax=(p,u)=>{const a=Math.abs(u);return p.sep?1-.9*Math.pow(a,.65):Math.min(1,.985-.27*a*a*a*a-.05*Math.exp(-u*u*30)+.024*Math.sin(u*7+p.f))};
+let ultR=0,ultMeia=0;
+function ponto(p,u,v,cam,out){
+  const x=clamp(v)*M,i=x|0,fr=x-i;
+  let r=p.tr[i]+(p.tr[i+1]-p.tr[i])*fr,h=p.th[i]+(p.th[i+1]-p.th[i])*fr;
+  const meia=p.tm[i]+(p.tm[i+1]-p.tm[i])*fr;
+  const th=p.az+u*meia+cam.ang,v3=v*v*v;
+  if(u!==p.lu){p.lu=u;p.s8=.032*Math.sin(u*8+p.f);p.s5=.024*Math.sin(u*5+p.f*2)}
+  r*=p.sr*(1+p.g*u*v)*(1+p.s8*v3);
+  h+=p.s5*v3;
+  ultR=r;ultMeia=meia;
+  const px=r*Math.sin(th),pz=r*Math.cos(th);
+  out[0]=px;out[1]=h*cam.ce-pz*cam.se;out[2]=pz*cam.ce+h*cam.se;
+}
+function criaRosa(R,cw,pal,num){
+  const d=dpr,S=Math.ceil(R*2.5),ch=cw*1.42,cols=Math.ceil(S/cw),rows=Math.ceil(S/ch),n=cols*rows;
+  const[c,g]=novaTela(S,S,d);
+  return{R,cw,ch,S,cols,rows,c,g,pal,ps:petalas(semente(num*977+13)),
+    zb:new Float32Array(n),pid:new Int16Array(n),pu:new Float32Array(n),pv:new Float32Array(n),bd:new Uint8Array(n),chr:new Array(n),cor:new Array(n),cheio:new Array(n)};
+}
+const RAMPA="..::;=+*cxoaeO&8%#@@",TRACO=['~','\\','|','/'];
+const LUZ=(()=>{const v=[-.46,.68,.57],m=Math.hypot(...v);return v.map(x=>x/m)})();
+const A=[0,0,0],B=[0,0,0],C=[0,0,0];
+function pintaRosa(rs,o,ang,E,k){
+  const{cw,ch,cols,rows,S,zb,pid,pu,pv,bd,chr,cor,cheio,ps,pal,g}=rs;
+  const cam={ang,ce:Math.cos(E),se:Math.sin(E)},esc=rs.R*k,ox=S/2,oy=S/2+rs.R*lerp(.34,.13,suave(o));
+  zb.fill(-1e9);pid.fill(-1);
+  for(let n=0;n<ps.length;n++){
+    const p=ps[n];perfil(p,o);
+    const nv=Math.ceil(p.L*esc/cw*1.5)+4;
+    const larg=2*p.meia*Math.max(p.tr[M],p.tr[M>>1],.1)*esc/cw,nu=Math.ceil(larg*1.3)+6;
+    for(let iu=0;iu<=nu;iu++){
+      const u=-1+2*iu/nu,vm=vmax(p,u),lado=1-Math.abs(u);
+      for(let iv=1;iv<=nv;iv++){
+        const v=vm*iv/nv;
+        ponto(p,u,v,cam,A);
+        const col=Math.floor((ox+A[0]*esc)/cw),lin=Math.floor((oy-A[1]*esc)/ch);
+        if(col<0||lin<0||col>=cols||lin>=rows)continue;
+        const tipo=(vm-v)*p.L*esc<cw*.82?1:(v>.38&&lado*ultMeia*ultR*esc<cw*.5)?2:0;
+        const z=A[2]+(tipo?.007:0),i=lin*cols+col;
+        if(z>zb[i]){zb[i]=z;pid[i]=n;pu[i]=u;pv[i]=v;bd[i]=tipo}
+      }
+    }
+  }
+  const viz=[-1,1,-cols,-cols-1,-cols+1,-2*cols,-2*cols-1,-2,cols];
+  for(let i=0;i<pid.length;i++){
+    cheio[i]=pid[i]>=0;if(!cheio[i])continue;
+    const p=ps[pid[i]],u=pu[i],v=pv[i],su=u>0?-1:1,sv=v>.5?-1:1;
+    ponto(p,u,v,cam,A);ponto(p,u+su*.035,v,cam,B);ponto(p,u,v+sv*.035,cam,C);
+    const ux=(B[0]-A[0])*su,uy=(B[1]-A[1])*su,uz=(B[2]-A[2])*su,vx=(C[0]-A[0])*sv,vy=(C[1]-A[1])*sv,vz=(C[2]-A[2])*sv;
+    let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+    const m=(Math.hypot(nx,ny,nz)||1)*(nz<0?-1:1);nx/=m;ny/=m;nz/=m;
+    const dif=Math.max(0,nx*LUZ[0]+ny*LUZ[1]+nz*LUZ[2]);
+    let frente=0;
+    for(const dd of viz){const j=i+dd;if(j>=0&&j<pid.length&&pid[j]>=0&&pid[j]!==pid[i])frente=Math.max(frente,zb[j]-zb[i])}
+    const sombra=1-clamp((frente-.045)*6)*(p.l<3?.4:.55);
+    const oclu=p.sep?.85:(.42+.58*suave(clamp(v/.8)))*(.88+.025*p.l);
+    const miolo=p.l<3?(3-p.l)*.085*suave(v):0;
+    const lum=clamp((.3+.86*dif)*oclu*sombra*1.14+miolo);
+    let c;
+    if(p.sep){c=mix([14,62,44],[142,232,116],lum);if(bd[i])c=mix(c,[212,255,160],.55)}
+    else{
+      const t=suave(v);
+      let base=t<.55?mix(pal.funda,pal.meio,t/.55):mix(pal.meio,pal.ponta,(t-.55)/.45);
+      if(p.alt<.3)base=mix(base,pal.alt[0],.6*(1-t*.45));else if(p.alt<.58)base=mix(base,pal.alt[1],.72*t);
+      c=mix(pal.sombra,base,clamp(lum*1.45));
+      if(miolo)c=mix(c,pal.alt[1],miolo*1.1);
+      if(lum>.68)c=mix(c,pal.borda,(lum-.68)*1.35);
+      if(bd[i]){c=mix(base,pal.borda,.12+.72*clamp(lum*1.2)*(.35+.65*t));c=mix(pal.sombra,c,.4+.6*sombra)}
+    }
+    cor[i]=c;
+    if(bd[i]){
+      const dx=bd[i]===1?ux:vx,dy=-(bd[i]===1?uy:vy);
+      let a=Math.atan2(dy*esc,dx*esc);if(a<0)a+=Math.PI;
+      chr[i]=TRACO[Math.round(a/(Math.PI/4))%4];
+    }else if(p.sep)chr[i]=Math.abs(u)<.2?direcao(vx,-vy):lum>.5?'*':':';
+    else chr[i]=RAMPA[clamp(lum*RAMPA.length|0,0,RAMPA.length-1)];
+  }
+  g.clearRect(0,0,S,S);g.textAlign='center';g.textBaseline='middle';g.font=FONTE(cw*1.66);
+  for(let i=0;i<cheio.length;i++){
+    if(!cheio[i])continue;
+    const col=i%cols,x=col*cw,y=(i/cols|0)*ch;
+    const dentro=col>0&&col<cols-1&&cheio[i-1]&&cheio[i+1]&&cheio[i-cols]&&cheio[i+cols];
+    g.fillStyle=dentro?rgb(cor[i],bd[i]?.27:.23):'rgba(4,4,5,.78)';g.fillRect(x,y,cw+.6,ch+.6);
+    g.fillStyle=rgb(cor[i],bd[i]?1.12:1.08);g.fillText(chr[i],x+cw/2,y+ch/2+.5);
+  }
+}
+function poeRosa(rs,x,y,brilho){
+  const S=rs.S,m=rs.pal.meio,luz=ctx.createRadialGradient(x,y,rs.R*.35,x,y,rs.R*1.42);
+  luz.addColorStop(0,`rgba(${m},${brilho*.55})`);luz.addColorStop(1,`rgba(${m},0)`);
+  ctx.globalCompositeOperation='lighter';ctx.fillStyle=luz;ctx.fillRect(x-rs.R*1.45,y-rs.R*1.45,rs.R*2.9,rs.R*2.9);
+  ctx.globalCompositeOperation='source-over';
+  ctx.drawImage(rs.c,x-S/2,y-S/2,S,S);
+}
+
+/* ---------- raízes, caule e folhas ---------- */
+function haste(){return{g:[],visto:new Set(),i:0}}
+function marca(h,x,y,c,cor,t,forte){
+  const col=Math.floor(x/CW),lin=Math.floor(y/CH),k=col*4096+lin;
+  if(!forte&&h.visto.has(k))return;h.visto.add(k);
+  h.g.push({x:col*CW,y:lin*CH,c,cor,t});
+}
+const direcao=(dx,dy,deitado='-')=>{let a=Math.atan2(dy,dx);if(a<0)a+=Math.PI;const q=Math.round(a/(Math.PI/4))%4;return q?TRACO[q]:deitado};
+function curva(p,u){const v=1-u,a=v*v*v,b=3*v*v*u,c=3*v*u*u,d=u*u*u;return[a*p[0][0]+b*p[1][0]+c*p[2][0]+d*p[3][0],a*p[0][1]+b*p[1][1]+c*p[2][1]+d*p[3][1]]}
+function tracar(h,pts,o){
+  const{l0,l1,t0,dur,c0,c1,onda=0,fase=0}=o,pos=u=>{const p=curva(pts,u),s=Math.sin(u*Math.PI*3.2+fase)*onda*Math.sin(Math.PI*u);return[p[0]+s,p[1]+s*.45]};
+  let comp=0,a=pos(0);for(let i=1;i<=24;i++){const b=pos(i/24);comp+=Math.hypot(b[0]-a[0],b[1]-a[1]);a=b}
+  const passos=Math.ceil(comp/1.7);a=pos(0);const caminho=[];
+  for(let i=1;i<=passos;i++){
+    const u=i/passos,p=pos(u),dx=p[0]-a[0],dy=p[1]-a[1],L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L,w=lerp(l0,l1,u),m=Math.round(w/(CW*.85)),t=t0+u*dur,base=mix(c0,c1,u);
+    for(let j=0;j<=m;j++){
+      const s=m?j/m:.5,off=(s-.5)*w,beira=m>1&&(j===0||j===m);
+      marca(h,p[0]+nx*off,p[1]+ny*off,beira||m<2?direcao(dx,dy):j%2?':':'|',rgb(base,m?1.28-.72*s:1),t);
+    }
+    if(o.espinhos&&i%36===17){const s=(i/36|0)%2?1:-1,off=s*(w/2+CW);marca(h,p[0]+nx*off,p[1]+ny*off,nx*s>0?'>':'<',rgb([214,150,128]),t+.1,true)}
+    caminho.push({x:p[0],y:p[1],ang:Math.atan2(dy,dx),u,t});a=p;
+  }
+  return caminho;
+}
+function folha(h,x,y,ang,comp,larg,t0,dur){
+  const dx=Math.cos(ang),dy=Math.sin(ang);
+  for(let s=0;s<=1;s+=Math.min(.03,CW*.55/comp)){
+    const w=Math.sin(Math.PI*Math.pow(s,.75))*larg*(1+.1*Math.sin(s*48)),dobra=Math.sin(s*Math.PI)*comp*.1*(dx>0?-1:1);
+    const passo=Math.min(.5,CW*.6/Math.max(w,1));
+    for(let v=-1;v<=1.001;v+=passo){
+      const px=x+dx*comp*s-dy*(v*w+dobra),py=y+dy*comp*s+dx*(v*w+dobra),borda=Math.abs(v)>1-passo*.9,nervo=Math.abs(v)<passo*.5;
+      const veia=((s*6-Math.abs(v)*1.5)%1+1)%1<.26;
+      const cor=nervo?[206,252,152]:borda?[116,232,134]:veia?[94,196,112]:v<0?[26,98,76]:[52,142,90];
+      marca(h,px,py,nervo?direcao(dx,dy):borda?'*':veia?direcao(dx-dy*v,dy+dx*v):v<0?':':'%',rgb(cor),t0+s*dur,true);
+    }
+  }
+}
+function gavinha(h,x,y,ang,comp,giro,t0){
+  let t=t0;
+  for(let n=0;n<comp;n+=2.4){const q=n/comp,dx=Math.cos(ang),dy=Math.sin(ang);x+=dx*2.4;y+=dy*2.4;ang+=giro*(.025+.34*q*q*q);t+=.022;
+    marca(h,x,y,direcao(dx,dy,'~'),rgb(mix([84,150,92],[190,244,150],q)),t)}
+  marca(h,x,y,'@',rgb([255,190,214]),t+.05,true);
+}
+function enfeitar(h,caminho,sorte,tam){
+  const em=u=>caminho[Math.min(caminho.length-1,u*caminho.length|0)];
+  let s=sorte()<.5?1:-1;
+  [.34,.63].forEach(u=>{const p=em(u+sorte()*.08);folha(h,p.x,p.y,p.ang+s*(.85+sorte()*.4),tam*(.8+sorte()*.45),tam*.25,p.t,.7);s=-s});
+  [.46,.8].forEach(u=>{const p=em(u+sorte()*.08);gavinha(h,p.x,p.y,p.ang+s*1.25,tam*(.9+sorte()),-s,p.t);s=-s});
+}
+function raiz(h,de,para,r,t0,dur,sorte){
+  const fim=[para[0],para[1]+r*.3],dx=fim[0]-de[0],dy=fim[1]-de[1],s=(para[0]<cx?-1:1)*(dy<0?1:-1)*(.2+sorte()*.2);
+  const meio=(u,q)=>[clamp(de[0]+dx*u-dy*q,6,W-6),de[1]+dy*u+dx*q];
+  const caminho=tracar(h,[de,meio(.3,s),meio(.72,-s*.55),fim],{l0:CW*1.75,l1:CW*.6,t0,dur,c0:[158,100,76],c1:[100,198,106],onda:U*.014,fase:sorte()*TAU,espinhos:true});
+  enfeitar(h,caminho,sorte,U*.08);
+  return caminho;
+}
+
+/* ---------- a cena ---------- */
+const tela=document.getElementById('tela'),ctx=tela.getContext('2d'),frase=document.getElementById('frase');
+const calmo=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W,H,U,CW,CH,cx,cy,R,dpr,principal,rosas=[],hastes=[],extras=[],caulePts,fundoC,fundoG,plantaC,plantaG,celulas,inicio=performance.now(),ultFundo=-9;
+const LISTA_ALTA=[ // x, y, raio, cor, quanto abre, de onde sai no caule
+  [.155,.105,.155,'pessego',1,.30],[.835,.10,.14,'lilas',.95,.38],[.505,.05,.09,'branca',.42,.52],
+  [.065,.575,.12,'vermelha',.92,.42],[.925,.57,.13,'azul',1,.34],[.15,.925,.14,'lilas',.82,.03],[.845,.93,.135,'vermelha',1,.05],
+  [.955,.30,.075,'vermelha',.3,.56],[.04,.30,.075,'branca',.36,.6]];
+const LISTA_LARGA=[
+  [.13,.23,.21,'pessego',1,.34],[.29,.55,.17,'lilas',.95,.22],[.095,.76,.165,'vermelha',.9,.08],[.30,.14,.115,'branca',.45,.56],
+  [.87,.23,.21,'azul',1,.34],[.71,.56,.17,'vermelha',1,.22],[.905,.76,.165,'branca',.85,.08],[.70,.13,.115,'lilas',.4,.56],
+  [.21,.91,.12,'lilas',.7,.02],[.79,.915,.12,'pessego',.75,.02]];
+
+function montar(){
+  W=tela.clientWidth||innerWidth;H=tela.clientHeight||innerHeight;dpr=Math.min(devicePixelRatio||1,2);
+  tela.width=W*dpr;tela.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  U=Math.min(W,H*.55);CW=clamp(U/86,4,6.4);CH=CW*1.42;cx=W/2;cy=H*.375;R=Math.min(W*.43,H*.25);
+  const sorte=semente(8831);
+  principal=criaRosa(R,clamp(R/37,3.9,7),PALETAS.principal,1);
+  [fundoC,fundoG]=novaTela(W,H,dpr);[plantaC,plantaG]=novaTela(W,H,dpr);
+  // caule principal
+  const caule=haste();
+  caulePts=tracar(caule,[[cx-U*.06,H+14],[cx+U*.15,H*.82],[cx+U*.085,cy+R*1.35],[cx,cy+R*.34]],{l0:CW*2.8,l1:CW*2,t0:0,dur:1.8,c0:[52,128,78],c1:[132,224,116],espinhos:true});
+  const no=u=>caulePts[Math.min(caulePts.length-1,u*caulePts.length|0)];
+  let p=no(.37);folha(caule,p.x,p.y,-2.72,R*.82,R*.22,p.t,.9);
+  p=no(.53);folha(caule,p.x,p.y,-.36,R*.76,R*.2,p.t,.9);
+  hastes=[caule];
+  // raízes e rosas de trás
+  rosas=[];extras=[];
+  (W>H*.85?LISTA_LARGA:LISTA_ALTA).forEach((q,i)=>{
+    const x=q[0]*W,y=q[1]*H,r=q[2]*U,t0=1.7+i*.45,dur=2.8+sorte()*1.3,h=haste(),s=no(q[5]);
+    // as de cima e dos lados saem de trás da flor; as de baixo, do caule
+    const de=y<cy+R*1.2?[cx+(x-cx)*.22,cy+(y-cy)*.22]:[s.x,s.y];
+    raiz(h,de,[x,y],r,t0,dur,sorte);hastes.push(h);
+    rosas.push(novaFlor(x,y,r,q[3],q[4],t0+dur-.35,4.2,sorte,i+2));
+  });
+  // radículas no chão
+  const chao=haste();
+  for(let i=0;i<6;i++){const lado=i%2?1:-1,de=no(.012+i*.014);
+    gavinha(chao,de.x,de.y,(lado>0?0:Math.PI)+lado*(sorte()*.9-.35),U*(.18+sorte()*.28),lado*(sorte()<.5?-1:1),1.2+sorte()*2)}
+  hastes.push(chao);
+  hastes.forEach(h=>h.g.sort((a,b)=>a.t-b.t));
+  montarFundo();ultFundo=-9;
+}
+function novaFlor(x,y,r,pal,abre,t0,dur,sorte,num){
+  return{x,y,r,rs:criaRosa(r,clamp(r/18,2.9,CW*.9),PALETAS[pal],num),abre,t0,dur,ang:sorte()*TAU,E:.72+sorte()*.38,pronta:false,ult:-1,fase:sorte()*TAU};
+}
+function montarFundo(){
+  const fw=Math.max(7,CW*1.5),fh=fw*1.4;celulas={fw,fh,l:[]};
+  for(let y=0;y<H+fh;y+=fh)for(let x=0;x<W+fw;x+=fw){
+    const dx=(x-cx)/R,dy=(y-cy)/R*.92;
+    celulas.l.push({x,y,d:Math.hypot(dx,dy),a:Math.atan2(dy,dx),n:Math.random()});
+  }
+}
+const NIVEIS=12,RAMPA_F=" ..::-=+x*#%";
+function pintarFundo(seg){
+  const g=fundoG,{fw,fh,l}=celulas,baldes=Array.from({length:NIVEIS},()=>[]);
+  for(const c of l){
+    const halo=Math.exp(-(c.d-1.05)*(c.d-1.05)*1.25);
+    const onda=.5+.5*Math.sin(c.d*8.4-seg*1.1+1.2*Math.sin(c.a*5+c.d*1.2-seg*.14));
+    const v=clamp((.06+halo*(.2+.66*onda*onda*onda)+(1-halo)*.25*onda*onda+(c.n-.5)*.13)*(1-clamp((c.d-2)*.22,0,.45)));
+    baldes[Math.min(NIVEIS-1,v*NIVEIS|0)].push(c);
+  }
+  g.fillStyle='#040405';g.fillRect(0,0,W,H);g.textAlign='center';g.textBaseline='middle';g.font=FONTE(fw*1.48);
+  for(let n=1;n<NIVEIS;n++){const t=13+n*6.2;g.fillStyle=`rgb(${t|0},${t|0},${t*1.08|0})`;for(const c of baldes[n])g.fillText(RAMPA_F[n],c.x+fw/2,c.y+fh/2)}
+}
+function crescer(seg){
+  const g=plantaG;g.textAlign='center';g.textBaseline='middle';g.font=FONTE(CW*1.7);
+  for(const h of hastes)while(h.i<h.g.length&&h.g[h.i].t<=seg){
+    const q=h.g[h.i++];g.fillStyle='rgba(4,4,5,.88)';g.fillRect(q.x-1,q.y-.5,CW+2,CH+1);g.fillStyle=q.cor;g.fillText(q.c,q.x+CW/2,q.y+CH/2);
+  }
+}
+
+/* pétalas soltas no ar */
+const sorteia=a=>a[Math.random()*a.length|0],TONS=['#ff7fb6','#ffd38a','#c7adff','#ff5f7e','#8fe6dc'];
+const soltas=Array.from({length:13},()=>({x:Math.random(),y:Math.random(),v:.016+Math.random()*.028,f:Math.random()*7,c:sorteia(['♥','✿','❀','*','·','·']),cor:sorteia(TONS),t:9+Math.random()*8}));
+let faiscas=[],par=0;
+
+function quadro(seg,dt){
+  if(seg-ultFundo>.14){pintarFundo(seg);ultFundo=seg}
+  crescer(seg);
+  ctx.drawImage(fundoC,0,0,W,H);ctx.drawImage(plantaC,0,0,W,H);
+  // rosas de trás: só duas são recalculadas por quadro
+  const todas=rosas.concat(extras);
+  let vez=calmo?99:2;
+  todas.filter(f=>!f.pronta&&seg>f.t0).sort((a,b)=>a.ult-b.ult).forEach(f=>{
+    if(vez--<=0)return;
+    const q=clamp((seg-f.t0)/f.dur),o=q*f.abre,k=.28+.72*suave(clamp(q*3.2));
+    pintaRosa(f.rs,o,f.ang+(1-q)*1.5,lerp(.5,f.E,suave(q)),k);f.ult=seg;f.pronta=q>=1;
+  });
+  for(const f of todas)if(f.ult>=0)poeRosa(f.rs,f.x+Math.sin(seg*.7+f.fase)*1.2,f.y+Math.cos(seg*.55+f.fase)*1.2,.42);
+  // a rosa do meio
+  const nasce=suave(clamp((seg-1.25)/1.1)),o=clamp((seg-2.1)/7.6);
+  if(nasce>0){
+    if(calmo||nasce<1||o<1||(par^=1))pintaRosa(principal,o,.35+(1-suave(o))*2.1+Math.sin(seg*.4)*.13,lerp(.42,1.05,suave(clamp(o*1.15)))+Math.sin(seg*.31)*.035,nasce*(.84+.16*suave(o)+.009*Math.sin(seg*1.25)));
+    const sb=ctx.createRadialGradient(cx,cy,R*.55,cx,cy,R*1.32);
+    sb.addColorStop(0,`rgba(4,4,5,${.8*nasce})`);sb.addColorStop(1,'rgba(4,4,5,0)');
+    ctx.fillStyle=sb;ctx.fillRect(cx-R*1.35,cy-R*1.35,R*2.7,R*2.7);
+    poeRosa(principal,cx,cy,.55+.07*Math.sin(seg*1.25));
+  }
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const p of soltas){
+    p.y+=p.v*dt;if(p.y>1.04){p.y=-.04;p.x=Math.random()}
+    ctx.globalAlpha=.6;ctx.fillStyle=p.cor;ctx.font=FONTE(p.t);ctx.fillText(p.c,p.x*W+Math.sin(seg*.9+p.f)*17,p.y*H);
+  }
+  faiscas=faiscas.filter(f=>seg-f.t<1.3);
+  for(const f of faiscas){const q=(seg-f.t)/1.3;ctx.globalAlpha=1-q;ctx.fillStyle=f.cor;ctx.font=FONTE(13);
+    for(let i=0;i<9;i++){const a=i/9*TAU+q*1.6,r=6+34*suave(q);ctx.fillText(i%3?'*':'♥',f.x+Math.cos(a)*r,f.y+Math.sin(a)*r)}}
+  ctx.globalAlpha=1;
+}
+
+const agoraSeg=()=>calmo?60:(performance.now()-inicio)/1000;
+function replantar(){
+  inicio=performance.now();ultFundo=-9;faiscas=[];extras=[];
+  plantaG.clearRect(0,0,W,H);hastes=hastes.filter(h=>!h.extra);hastes.forEach(h=>h.i=0);
+  rosas.forEach(f=>{f.pronta=false;f.ult=-1});
+  frase.querySelectorAll('span').forEach(s=>{s.style.animation='none';void s.offsetWidth;s.style.animation=''});
+}
+// toque fora da rosa: uma raiz nova cresce até ali e abre outra flor
+function brotar(x,y){
+  const seg=agoraSeg(),sorte=semente(1+(Math.random()*1e6|0));
+  faiscas.push({x,y,t:seg,cor:sorteia(TONS)});
+  if(extras.length>=14)return;
+  const origens=rosas.concat(extras).map(f=>[f.x,f.y+f.r*.3]).concat(caulePts.filter((_,i)=>i%30===0).map(p=>[p.x,p.y]));
+  const r=U*(.075+Math.random()*.035);
+  const longe=origens.filter(p=>Math.hypot(p[0]-x,p[1]-y)>r*1.6).sort((a,b)=>Math.hypot(a[0]-x,a[1]-y)-Math.hypot(b[0]-x,b[1]-y));
+  const de=longe[0]||[cx,H],dist=Math.hypot(de[0]-x,de[1]-y),dur=clamp(dist/260,.7,1.9),h=haste();h.extra=true;
+  const fim=[x,y+r*.28],meio=(u,s)=>[lerp(de[0],fim[0],u)+(fim[1]-de[1])*s,lerp(de[1],fim[1],u)-(fim[0]-de[0])*s],s=(sorte()<.5?-1:1)*(.18+sorte()*.2);
+  const caminho=tracar(h,[de,meio(.3,s),meio(.72,-s*.5),fim],{l0:CW*1.7,l1:CW*.7,t0:seg,dur,c0:[150,120,80],c1:[118,220,116],onda:U*.012,fase:sorte()*TAU});
+  enfeitar(h,caminho,sorte,U*.06);h.g.sort((a,b)=>a.t-b.t);hastes.push(h);
+  extras.push(novaFlor(x,y,r,sorteia(Object.keys(PALETAS)),.65+Math.random()*.35,seg+dur-.2,2.8,sorte,20+extras.length));
+}
+tela.addEventListener('click',e=>{
+  const q=tela.getBoundingClientRect(),x=e.clientX-q.left,y=e.clientY-q.top;
+  if(Math.hypot(x-cx,y-cy)<R*.8){if(!calmo)replantar()}else brotar(x,y);
+  if(calmo)quadro(agoraSeg()+99,0);
+});
+let espera;
+addEventListener('resize',()=>{clearTimeout(espera);espera=setTimeout(()=>{
+  if(Math.abs(tela.clientWidth-W)<2&&Math.abs(tela.clientHeight-H)<90)return;
+  montar();if(calmo)quadro(60,0)},160)});
+
+montar();
+if(document.fonts)document.fonts.load(FONTE(10)).catch(()=>{}).then(()=>{if(calmo){montar();quadro(60,0)}});
+if(calmo)quadro(60,0);
+else{let ult=performance.now();(function laco(t){requestAnimationFrame(laco);if(t-ult<32)return;const dt=Math.min(.1,(t-ult)/1000);ult=t;quadro(agoraSeg(),dt)})(ult+40)}
+</script>
+
+</body></html>
